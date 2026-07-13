@@ -2,6 +2,7 @@ import { useState } from "react";
 import Navbar from "./components/Navbar";
 import QueryPanel from "./components/QueryPanel";
 import AnswerCard from "./components/AnswerCard";
+import CacheBadge from "./components/CacheBadge";
 import MetricsPanel from "./components/MetricsPanel";
 import ResultsTable from "./components/ResultsTable";
 import HistoryPanel from "./components/HistoryPanel";
@@ -28,6 +29,8 @@ function App() {
         <QueryPanel setResponse={setResponse} />
 
         <AnswerCard response={response} />
+
+        <CacheBadge response={response} />
 
         <MetricsPanel response={response} />
 

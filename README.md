@@ -1,12 +1,13 @@
 # AI Query Engine
 
-An enterprise-style AI-powered natural language query engine built with FastAPI, React, OpenAI, and Aerospike.
+An enterprise-style AI-powered natural language query engine built with FastAPI, React, OpenAI, Aerospike, and Redis.
 
 ## Tech Stack
 
 ### Backend
 - FastAPI
-- Aerospike
+- Aerospike (primary NoSQL store)
+- Redis (sorted-set cache for top-N queries)
 - OpenAI API
 - Python
 
@@ -15,52 +16,41 @@ An enterprise-style AI-powered natural language query engine built with FastAPI,
 - Axios
 - Vite
 
-### Features
+## Features
 
-- Natural Language Queries
-- Structured Query Planning
-- AI Response Generation
-- Aggregation Queries
-- Sorting & Filtering
-- Timing Metrics
-- React Frontend
-- FastAPI Backend
-- One-click startup using BAT scripts
+- Natural language to structured query translation (AI Query Planner)
+- Deterministic, schema-validated query execution (Pydantic guardrails)
+- Hybrid retrieval: Aerospike secondary indexes + in-memory fuzzy search
+- Redis-backed O(log n) cache for unfiltered top-N salary/date queries
+- Aggregation (MAX, MIN, AVG, SUM, COUNT), sorting, filtering, pagination
+- Full observability: execution strategy + per-stage timing metrics
+- React frontend with live cache-hit indicator
+- One-click startup via BAT scripts
 
 ## Project Structure
-
-```
-backend/
-frontend/
-scripts/
-```
+- backend/    FastAPI app, Aerospike + Redis integration, seeding scripts
+- frontend/   React UI (Vite)
+- scripts/    One-click startup scripts
+- docs/       Architecture notes and technical writeup
 
 ## Run
 
-Backend
+- Backend
+    scripts/start_backend.bat
+- Frontend
+    scripts/start_frontend.bat
+- Entire Project
+    scripts/start_project.bat
 
-```
-scripts/start_backend.bat
-```
+## Architecture
 
-Frontend
-
-```
-scripts/start_frontend.bat
-```
-
-Entire Project
-
-```
-scripts/start_project.bat
-```
+- See [docs/architecture.md](docs/architecture.md) for the data flow diagram and [docs/technical-report.md](docs/technical-report.md) for the full engineering writeup.
 
 ## Future Work
 
-- Semantic Vector Search
+- Semantic vector search
 - Authentication
-- Docker
+- Docker Compose for full-stack orchestration
 - Kubernetes
 - CI/CD
-- Vercel Deployment
-- Azure Deployment
+- Cloud deployment (Vercel / Azure)

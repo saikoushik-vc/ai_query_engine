@@ -1,4 +1,4 @@
-function MetricCard({ title, value, color }) {
+function MetricCard({ title, value, color, badge }) {
   return (
     <div
       style={{
@@ -9,8 +9,25 @@ function MetricCard({ title, value, color }) {
         boxShadow: "0 8px 20px rgba(0,0,0,.08)",
         borderTop: `5px solid ${color}`,
         textAlign: "center",
+        position: "relative",
       }}
     >
+      {badge && (
+        <span
+          title="Answered from Redis cache"
+          style={{
+            position: "absolute",
+            top: 10,
+            right: 12,
+            fontSize: 11,
+            fontWeight: 700,
+            color: "#10b981",
+          }}
+        >
+          ⚡
+        </span>
+      )}
+
       <h4
         style={{
           margin: 0,
@@ -37,6 +54,7 @@ function MetricsPanel({ response }) {
   if (!response) return null;
 
   const metrics = response.timing_metrics || {};
+  const usedCache = response.explainability?.cache_hit === true;
 
   return (
     <div
@@ -57,6 +75,7 @@ function MetricsPanel({ response }) {
         title="Database"
         value={metrics.db_time_ms}
         color="#10b981"
+        badge={usedCache}
       />
 
       <MetricCard
