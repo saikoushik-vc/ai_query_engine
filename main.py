@@ -1,5 +1,7 @@
+import os
 import time
 import aerospike
+from aerospike import predicates as p
 from aerospike_helpers import expressions as exp
 from fastapi import FastAPI
 from pydantic import BaseModel, Field
@@ -7,20 +9,24 @@ from typing import List, Literal
 from openai import OpenAI
 from dotenv import load_dotenv
 
-# 1. Load your .env file
+# 1. Load your .env file containing the OPENAI_API_KEY
 load_dotenv()
 
 app = FastAPI(title="AI Query Engine")
-openai_client = OpenAI() # Automatically uses OPENAI_API_KEY from .env
 
-# Connect to Database
+# Initialize OpenAI Client (automatically reads OPENAI_API_KEY from environment)
+openai_client = OpenAI()
+
+# 2. Connect to the local Aerospike Docker container
 try:
-    db_client = aerospike.client({'hosts': [('127.0.0.1', 3000)]}).connect()
+    config = {'hosts': [('127.0.0.1', 3000)]}
+    db_client = aerospike.client(config).connect()
+    print("🚀 FastAPI successfully connected to Aerospike cluster!")
 except Exception as e:
-    print(f"Aerospike connection failed: {e}")
+    print(f"❌ Aerospike connection failed: {e}")
     exit(1)
 
-# 2. Define the exact JSON structure we want the LLM to output
+# 3. Define the deterministic JSON structure we want from the LLM
 class FilterCondition(BaseModel):
     field: Literal["join_date", "salary"]
     operator: Literal["GT", "LT", "GE", "LE", "EQ"]
@@ -32,8 +38,30 @@ class StructuredQuery(BaseModel):
 class UserRequest(BaseModel):
     question: str
 
-# Helper: Converts LLM JSON into Aerospike Database Logic
+# 4. Bitwise limits for Aerospike integer queries
+MAX_INT = (1 << 63) - 1
+MIN_INT = -(1 << 63)
+
+def get_aerospike_predicate(filter_cond: FilterCondition):
+    """Converts the first LLM filter into an official Aerospike Secondary Index Predicate."""
+    field = filter_cond.field
+    val = filter_cond.value
+    op = filter_cond.operator
+    
+    if op == "EQ":
+        return p.equals(field, val)
+    elif op == "GT":
+        return p.between(field, val + 1, MAX_INT)
+    elif op == "GE":
+        return p.between(field, val, MAX_INT)
+    elif op == "LT":
+        return p.between(field, MIN_INT, val - 1)
+    elif op == "LE":
+        return p.between(field, MIN_INT, val)
+    return None
+
 def build_aerospike_expression(filters: List[FilterCondition]):
+    """Compiles all filters into an Aerospike Filter Expression for multi-field filtering."""
     conditions = []
     for f in filters:
         bin_expr = exp.IntBin(f.field)
@@ -50,7 +78,7 @@ def build_aerospike_expression(filters: List[FilterCondition]):
         return exp.And(*conditions).compile()
     return None
 
-# 3. The Core API Endpoint
+# 5. The Core API Endpoint
 @app.post("/query")
 def execute_pipeline(request: UserRequest):
     total_start = time.time()
@@ -74,44 +102,38 @@ def execute_pipeline(request: UserRequest):
     parsed_filters = completion.choices[0].message.parsed
     query_time_ms = (time.time() - llm_start) * 1000
 
-    # --- STEP B: Database Retrieval ---
+    # --- STEP B: Optimized Database Retrieval ---
     db_start = time.time()
-    compiled_expr = build_aerospike_expression(parsed_filters.filters)
-    
-    # We query the 'test' namespace and 'employees' set
     query = db_client.query("test", "employees")
+    
+    # Apply a Primary Index Predicate using the first filter to isolate the data quickly
+    if parsed_filters.filters:
+        primary_filter = parsed_filters.filters[0]
+        predicate = get_aerospike_predicate(primary_filter)
+        if predicate:
+            query.where(predicate)
+            
+    # Compile all filters into an expression policy to verify remaining bounds
+    compiled_expr = build_aerospike_expression(parsed_filters.filters)
     
     retrieved_records = []
     def callback(record):
-        # record format is (key, meta, bins). We only want the bins (the actual data).
         retrieved_records.append(record[2])
         
-    # Apply our dynamic LLM expressions to the database scan
     if compiled_expr:
         query.foreach(callback, policy={'expressions': compiled_expr})
+    else:
+        query.foreach(callback)
     
     db_time_ms = (time.time() - db_start) * 1000
-
-    # --- STEP C: LLM Answer Formatting ---
-    # We only send a small sample of records to the LLM so we don't blow up the context window
-    sample_size = min(len(retrieved_records), 5)
-    sample_records = retrieved_records[:sample_size]
-    
-    format_prompt = f"User asked: '{request.question}'. The database found {len(retrieved_records)} total matching records. Here is a sample of {sample_size} records: {sample_records}. Formulate a concise, professional summary answer."
-    
-    format_completion = openai_client.chat.completions.create(
-        model="gpt-4o-mini",
-        messages=[{"role": "system", "content": format_prompt}]
-    )
-    final_answer = format_completion.choices[0].message.content
-
     total_time_ms = (time.time() - total_start) * 1000
 
     # --- FINAL OUTPUT ---
     return {
         "user_question": request.question,
-        "answer": final_answer,
+        "structured_query": parsed_filters.dict(),
         "total_matching_records": len(retrieved_records),
+        "results": retrieved_records[:50],  # Limit layout to 50 records to prevent browser hang
         "timing_metrics": {
             "query_parse_time_ms": round(query_time_ms, 2),
             "db_retrieval_time_ms": round(db_time_ms, 2),
